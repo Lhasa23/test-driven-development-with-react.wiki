@@ -292,28 +292,248 @@ export {add}
 
 ## 在 Jest 中使用匹配器
 
-### 等价匹配
+Jest 为开发者提供了大量的帮助函数（匹配器）来进行测试断言。这些匹配器可以用来断言不同场景下的多种数据类型。
 
-### 不匹配的 `.not` 函数
+让我们先看一下基础用法，然后再深入学习进阶用法的示例。
+
+### 相等匹配
+
+`toEqual` 和 `toBe` 可能会是最常用的匹配器，甚至每一个测试用例中都会用到。它们的功能和名字的意思一样，用来断言两边的值（实际值和期望值）是否相等。
+
+例如，它可以用来判断 `string`，`number` 或是复合对象：
+
+```javascript
+it('basic usage', () => {
+  expect(1+1).toEqual(2)
+  expect('Juntao').toEqual('Juntao')
+  expect({ name: 'Juntao' }).toEqual({ name: 'Juntao' })
+})
+```
+
+至于 `toBe`：
+
+```javascript
+it('basic usage', () => {
+  expect(1+1).toBe(2) // PASS
+  expect('Juntao').toBe('Juntao') // PASS
+  expect({ name: 'Juntao' }).toBe({ name: 'Juntao' }) //FAIL
+})
+```
+
+最后一个测试会失败。像 `string`，`number`，`boolean` 这样的基本数据类型，你可以使用 `toBe` 测试相等。对于 `Object` 类型，jest 内部使用 `Object.is` 来实现，这个方法会严格对比对象的内存地址。因此如果你想要确保所有字段都匹配，那么要用 `toEqual`。
+
+### `.not` 函数不相等匹配
+
+Jest 也提供了 `.not` 用于匹配相反值：
+
+```javascript
+it('basic usage', () => {
+  expect(1+2).not.toEqual(2)
+})
+```
+
+有时，你可能不想匹配一个确定的值。比如你想要匹配一个字符串是否符合特定格式。那么可以使用 `toMatch`：
+
+```javascript
+it('match regular expression', () => {
+  expect('juntao').toMatch(/\w+/)
+})
+```
+
+它支持任何合法的正则表达式：
+
+```javascript
+it('match numbers', () => {
+  expect('185-3345-3343').toMatch(/^\d{3}-\d{4}-\d{4}$/)
+  expect('1853-3345-3343').not.toMatch(/^\d{3}-\d{4}-\d{4}$/)
+})
+```
+
+Jest 让字符串匹配变得非常简单。如果想比较数字大小可以使用下面方法：
+
+```javascript
+it('compare numbers', () => {
+  expect(1+2).toBeGreaterThan(2)
+  expect(1+2).toBeGreaterThanOrEqual(2)
+  
+  expect(1+2).toBeLessThan(4)
+  expect(1+2).toBeLessThanOrEqual(4)
+})
+```
 
 ### 数组与对象的匹配器
 
+Jest 也为数组和对象提供了匹配器。
+
 #### `toContainEqual` 和 `toContain`
+
+举例说明，这组方法通常用于判断数组中是否包含某元素：
+
+```javascript
+const users = ['Juntao', 'Abruzzi', 'Alex']
+
+it('match arrays', () =>{
+  expect(users).toContainEqual('Juntao')
+  expect(users).toContain(users[0])
+})
+```
+
+需要注意的是 `toContain` 和 `toContainEqual` 之间的不同。简单来说，`toContain` 通过 `===` 严格判断元素是否存在数组中。而 `toContainEqual` 只判断值是否相等（不判断内存地址）。
+
+例如，如果你想要判断一个对象是否在数组中：
+
+```javascript
+it('object in array', () => {
+  const users = [
+    { name: 'Juntao' },
+    { name: 'Alex' }
+  ]
+  expect(users).toContainEqual({ name: 'Juntao' }) // PASS
+  expect(users).toContain({ name: 'Juntao' }) // FAIL
+})
+```
+
+第二条断言因为使用严格模式匹配所以会失败。如果是一个对象，它只是由 JavaScript 基本类型组合而成，我们可以使用 `.` 标志来测试对象字段名是否存在，或者用上面提到过的匹配器测试字段的值。
+
+```javascript
+it('match object', () => {
+  const user = {
+    name: 'Juntao',
+    address: 'Xian, Shaanxi, China'
+  }
+  expect(user.name).toBeDefined()
+  expect(user.age).not.toBeDefined()
+})
+```
 
 ### 强大的 `Expect` 函数
 
+目前我们对匹配器浅浅尝试了一番；现在我们去看看 Jest 提供的另一个超级武器：`expect`。
+
+`expect` 对象有一些十分好用的帮助函数：
+
+- `expect.stringContaining`
+- `expect.arrayContaining`
+- `expect.objectContaining`
+
+我们可以利用这些函数定义自己的匹配器。例如：
+
+```javascript
+it('string contains', () => {
+  const givenName = expect.stringContaining('Juntao')
+  expect('Juntao Qiu').toEqual(givenName)
+})
+```
+
+`givenName` 并不是一个简单的值；它是一个新的匹配器，用于匹配包含 `'Juntao'` 的字符串。
+
+同样，你可以使用 `arrayContaining` 来判断一个数组中是否包含特定子集：
+
+```javascript
+describe('array', () => {
+  const users = ['Juntao', 'Abruzzi', 'Alex']
+  it('array containing', () => {
+    const userSet = expect.arrayContaining(['Juntao', 'Abruzzi'])
+    expect(users).toEqual(userSet)
+  })
+})
+```
+
+乍看上去可能有点奇怪，一旦你掌握了它，这种模式能帮助你建立很多复杂的匹配器。
+
+举例说明，假设现在我们从一个后端 API 中接收到了一些数据，这些数据挂载在一个变量上：
+
+```javascript
+const user = {
+  name: 'Juntao Qiu',
+  address: 'Xian, Shaanxi, China',
+  projects: [
+    { name: 'ThoughtWorks University' },
+    { name: 'ThoughtWorks Core Business Beach'}
+  ]
+}
+```
+
+我们在测试中完全不用关注请求地址。我们只需要关注 `name` 字段中是否包含 `'Juntao'` 以及 `project.name` 是否包含 `'ThoughtWorks'`。
+
 #### `Containing` 函数
+
+继续上面的例子，我们现在使用 `stringContaining`， `arrayContaining`，和 `objectContaining` 来定义匹配器：
+
+```javascript
+const matcher = expect.objectContaining({
+  name: expect.stringContaining('Juntao'),
+  projects: expect.arrayContaining([
+    { name: expect.stringContaining('ThoughtWorks') }
+  ])
+})
+```
+
+这个表达式精确描述了我们的期望，接下来我们就可以使用 `toEqual` 来做断言：
+
+`expect(user).toEqual(matcher)`
+
+你可以看到，这个模式非常强大。基本上，你可以像使用自然语言一样定义一个匹配器。它甚至可以被用于前后端的数据通信上。
 
 ### 建立你的匹配器
 
+Jest 也允许你拓展 `expect` 对象来定义自己的匹配器。通过这种方式，你可以加强默认匹配器集合，也能让你的测试代码具有更高的可读性。
+
+我们在这一部分学习一个完整的例子。你可能听说过，jsonpath 是一个允许开发者像使用 JavaScript 对象一样使用 JSON 的库——类似于 XML 中的 xpath。
+
 #### 示例：jsonpath 匹配器
+
+首先安装 jsonpath：
+
+```shell
+npm install jsonpath --save
+```
+
+然后像这样使用：
+
+```javascript
+import jsonpath from 'jsonpath'
+
+const user = {
+  name: 'Juntao Qiu',
+  address: 'Xian, Shanxi, China',
+  projects: [
+    { name: 'ThoughtWorks University' },
+    { name: 'ThoughtWorks Core Business Beach'}
+  ]
+}
+const result = jsonpath.query(user, '$.projects')
+console.log(JSON.stringify(result))
+```
+
+打印结果你会看到：
+
+`[[{"name":"ThoughtWorks University"},{"name":"ThoughtWorks Core Business Beach"}]]`
+
+请求 `$.projects[0].name`：
+
+```javascript
+const result = jsonpath.query(user, '$.projects[0].name')
+```
+
+将会打印：
+
+`["ThoughtWorks University"]`
+
+如果请求的字段没有任何匹配将会返回一个空数组（`[]`）：
+
+```javascript
+const result = jsonpath.query(user, '$.projects[0].address')
+```
 
 #### 拓展 `Expect` 函数
 
-### Mock 与 Stub
+## Mock 与 Stub
 
-#### `jest.fn` 伪造
+### `jest.fn` 伪造
 
-#### Mock 实现
+### Mock 实现
 
-#### Stub 一个远端服务调用
+### Stub 一个远端服务调用
+
+## 总结

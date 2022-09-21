@@ -528,12 +528,138 @@ const result = jsonpath.query(user, '$.projects[0].address')
 
 #### 拓展 `Expect` 函数
 
+我们通过 `expect.extend` 定义一个名叫 `toMatchJsonPath` 的匹配器：
+
+```javascript
+import jsonpath from 'jsonpath'
+
+expect.extend({
+  toMatchJsonPath(received, argument) {
+    const result = jsonpath.query(received, argument)
+    
+    if (result.length > 0) {
+      return {
+        pass: true,
+        message: () => 'matched'
+      }
+    } else {
+      return {
+        pass: false,
+        message: () => `expected ${JSON.stringify(received)} to match jsonpath ${argument}`
+      }
+    }
+  }
+})
+```
+
+Jest 会传递两个参数给自定义匹配器；第一个参数是实际结果——也就是之前传递给 `expect()` 函数的参数。第二个参数，时传递给匹配器的期望值，在我们的例子中就是 `toMatchJsonPath`。
+
+至于返回值，就是一个包含 `pass` 字段的 JavaScript 对象，字段值是一个 `boolean` 类型用于表示测试通过与否，`message` 字段用于描述测试通过或失败的原因。
+
+定义好后，就可以像其他原生匹配器一样使用它：
+
+```javascript
+describe('jsonpath', () => {
+  it('matches jsonpath', () => {
+    const user = {
+      name: 'Juntao'
+    }
+    expect(user).toMatchJsonPath('$.name')
+  })
+  it('does not match jsonpath', () => {
+    const user = {
+      name: 'Juntao',
+      address: 'ThoughtWorks'
+    }
+    expect(user).not.toMatchJsonPath('$.age')
+  })
+})
+```
+
+很厉害对吧？当你想通过使用一些特定领域的语言使匹配器更具可读性时，它会非常有用。 例如：
+
+```javascript
+const employee = {}
+expect(employee).toHaveName('Juntao')
+expect(employee).toBlongToDepartment('Product Halo')
+```
+
 ## Mock 与 Stub
+
+大部分情况下，你不想在一个单元测试中调用一个真实的外部底层函数。你更希望 `mock` 它——只是假装我们调用了一个真实的函数。例如，当你测试一个邮件模块的功能是否正常时可能不想真的发送一封邮件。你可能只是想看看生成的 HTML 是否包含了正确的内容，或者你只是想确顶邮件被发送到了一个特定的地址。另外，连接一个生产环境数据库来测试 API 是否正常工作在大多数场景下都是不可取的。
 
 ### `jest.fn` 伪造
 
-### Mock 实现
+作为开发者，我们需要建立一个机制使得 mock 可行。Jest 提供了很多方法来实现。最简单的方式就是使用 `jest.fn` 函数来建立一种伪造：
+
+```javascript
+it('create a callable function', () => {
+  const mock = jest.fn()
+  mock('Juntao')
+  expect(mock).toHaveBeenCalled()
+  expect(mock).toHaveBeenCalledWith('Juntao')
+  expect(mock).toHaveBeenCalledTimes(1)
+})
+```
+
+`jest.fn()` 可以创建一个可以被监测的新函数。一个 `mock` 可以追踪到所有对它的调用。还可以记录调用次数以及每次调用的传入参数。这在很多场景下会很有用，例如我们只需要确保特定传参的特定函数被以正确的顺序调用——而我们不需要真正的调用它。
+
+### Mock 一个实现
+
+上面的例子中 `mock` 并没有做有意义的事情。下面的例子更贴合实际：
+
+```javascript
+it('mock implementation', () => {
+  const fakeAdd = jest.fn().mockImplementation((a, b) => 5)
+  expect(fakeAdd(1, 1)).toBe(5)
+  expect(fakeAdd).toHaveBeenCalledWith(1, 1)
+})
+```
+
+除了定义一个静态的 `mock`，我们还可以自定义一个实现。真实的实现可能会更为复杂；它可能会用些许参数做一些复杂的逻辑运算。
 
 ### Stub 一个远端服务调用
 
+另外，想象一下我们有一个函数调用一个远端 API 获取数据：
+
+```javascript
+export const fetchUser = (id, process) => {
+  return fetch(`http://localhost:4000/users/${id}`)
+}
+```
+
+在测试代码，尤其是单元测试中，我们不需要真的请求远端接口，因此需要 `mock`。下面的例子中，我们测试了 `fetchUser` 函数会调用 `fetch` 函数：
+
+```javascript
+describe('mock Api call', () => {
+  const user = {
+    name: 'Juntao'
+  }
+  it('mock fetch', () => {
+    // given
+    global.fetch = jest.fn().mockImplementation(() => Promise.resolve({user}))
+    const process = jest.fn()
+    // when
+    fetchUser(111).then(x => console.log(x))
+    // then
+    expect(global.fetch).toHaveBeenCalledWith('http://localhost:4000/users/111')
+  })
+})
+```
+
+我们期望 `fetch` 去请求 `http://localhost:4000/users/111`；注意这里用到的 `id`。然后我们就可以看到在控制台打印出来的信息：
+
+```text
+PASS src/advanced/matcher.test.js
+  • Console
+      console.log src/advanced/matcher.test.js:152
+        { user: { name: 'Juntao' } }
+```
+
+这同样很有用。Jest 还提供了其他 `mock` 机制，但是我们不在这里继续讨论下去。本书将会用到的也就是前面学到的特性。
+
+如果你还感兴趣，请自行查阅 jest 稳定。
+
 ## 总结
+
+本章我们学习了如何上手 ES6 和 jest，然后学习了 jest 测试框架的一些基本原则和不同类型匹配器的用法。我们自定义了一个 `jsonpath` 匹配器，也见识到了它是如何简化测试中的匹配工作以及如何让测试代码更细化更具有可读性。

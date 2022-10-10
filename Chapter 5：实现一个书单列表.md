@@ -384,6 +384,328 @@ it('Shows a book list', () => {
 });
 ```
 
-## 加入加载中指示器
+## 添加加载中指示器
+
+现在我们的应用从远端拉取数据，而且数据不会立刻获取到。所以我们需要一些加载中状态指示器来提升用户体验。另外，无网络连接（超时）状态也需要一些错误信息。
+
+在开始添加这些代码之前，先想象一下我们如何模拟以下两种情景：
+
+- 慢网络环境下的请求
+- 请求失败
+
+不幸的是这两种情景都很难模拟，即使可以，测试与代码也将被紧密的耦合。那么换一个角度来思考：组件有三个状态（加载中，错误，成功），如果我们分别测试这三种状态下的组件行为，那么就可以确保组件功能正常。
+
+### 先重构
+
+为了能轻易的加入新的测试，我们需要先进行一个小重构，现在 *App.js* 中的代码如下：
+
+```js
+// App.js
+import BookList from './BookList'
+
+const App = () => {
+  const [books, setBooks] = useState([]);
+  useEffect(() => {
+    const fetchBooks = async () => {
+      const res = await axios.get('http://localhost:8080/books');
+      setBooks(res.data);
+    };
+    fetchBooks();
+  }, []);
+
+  return (
+    <div>
+      <Typography variant='h2' component='h2' data-test='heading'>
+        Bookish
+      </Typography>
+      <BookList books={books} />
+    </div>
+  );
+}
+```
+
+#### 加入更多的状态
+
+如果我们想要处理**加载中**和**错误**的状态，我们需要引入更多的状态：
+
+```js
+// App.js
+import BookList from './BookList'
+
+const App = () => {
+  const [books, setBooks] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    const fetchBooks = async () => {
+      setError(false);
+      setLoading(true);
+      try {
+        const res = await axios.get('http://localhost:8080/books');
+        setBooks(res.data);
+      } catch (e) {
+        setError(true);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchBooks();
+  }, []);
+
+  return (
+    <div>
+      <Typography variant='h2' component='h2' data-test='heading'>
+        Bookish
+      </Typography>
+      <BookList books={books} />
+    </div>
+  );
+}
+```
+
+我们不需要在整个页面展示这两种状态，那就可以把状态移入 *BookListContainer.js* 组件中。
+
+#### 重构——提取组件
+
+```js
+// BookListContainer.js
+import React, {useEffect, useState} from 'react';
+import axios from 'axios';
+import BookList from './BookList';
+
+const BookListContainer = () => {
+  const [books, setBooks] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    const fetchBooks = async () => {
+      setError(false);
+      setLoading(true);
+      try {
+        const res = await axios.get('http://localhost:8080/books');
+        setBooks(res.data);
+      } catch (e) {
+        setError(true);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchBooks();
+    }, []);
+  return <BookList books={books} />
+}
+export default BookListContainer;
+```
+
+然后在 *App.js* 中调用：
+
+```js
+const App = () => {
+  return (
+    <div>
+      <Typography variant='h2' component='h2' data-test='heading'>
+        Bookish
+      </Typography>
+      <BookListContainer/>
+    </div>
+  );
+}
+```
+
+这么做是不错，但也会带来一个问题，那就是网络请求与渲染耦合了。这会让单元测试非常复杂。所以我们把网络请求与测试解耦。
+
+### 定义一个 React 钩子
+
+React 有自定义钩子的能力。我们可以把网络请求模块提取出来变成自定义钩子。我们创建一个 *hooks.js* 文件来实现：
+
+```js
+// hooks.js
+export const useRemoteService = (initial) => {
+  const [data, setData] = useState(initial);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    const fetchBooks = async () => {
+      setError(false);
+      setLoading(true);
+      try {
+        const res = await axios.get('http://localhost:8080/books');
+        setData(res.data);
+      } catch (e) {
+        setError(true);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchBooks();
+  }, []);
+  return {data, loading, error};
+}
+```
+
+然后在 *BookListContainer.js* 中使用这个钩子：
+
+```js
+// BookListContainer.js
+const BookListContainer = () => {
+  const {data, loading, error} = useRemoteService([]);
+  return <BookList books={books} />
+}
+export default BookListContainer;
+```
+
+`useRemoteService` 只需要一个参数，作为书籍列表展示的默认值。代码干净整洁，测试也仍然通过。
+
+#### 使用 `useRemoteServer` 钩子
+
+另外，推荐将 UI 元素整合到一起，这会更方便写单元测试：
+
+```js
+// BookListContainer.js
+const BookListContainer = () => {
+  const {data, loading, error} = useRemoteService([]);
+  return <BookList books={books} loading={loading} error={error} />
+}
+export default BookListContainer;
+```
+
+我们通过 `loading` 和 `error` 来控制 `BookList` 组件在不同情况下的展示。在写具体实现之前先写测试。
+
+### 用 react-testing-library 写单元测试
+
+这一部分需要用到一个新的库：
+
+`npm install @testing-library/react --save-dev`
+
+#### 测试加载中状态
+
+在 *src* 目录下创建 *BookList.test.js* 文件：
+
+```js
+import React from 'react'
+import {render} from '@testing-library/react'
+import BookList from './BookList';
+describe('BookList', () => {
+  it('loading', () => {
+    const props = {
+      loading: true
+    };
+    const {container} = render(<BookList {...props} />)
+    const content = container.querySelector('p');
+    expect(content.innerHTML).toContain('Loading');
+  });
+});
+```
+
+运行 `npm test`，毫无疑问现在测试会失败。现在写一个快速实现：
+
+```js
+// BookList.js
+const BookList = ({loading, books}) => {
+  if(loading) {
+    return <p>Loading...</p>
+  }
+  return <div data-test='book-list'>
+    {
+      books.map(book => (<div className='book-item'>
+        <h2 className='title'>{book.name}</h2>
+      </div>))
+    }
+  </div>;
+}
+```
+
+#### 测试错误状态
+
+现在测试错误状态：
+
+```js
+it('error', () => {
+  const props = {
+    error: true
+  };
+  const {container} = render(<BookList {...props} />);
+  const content = container.querySelector('p');
+  expect(content.innerHTML).toContain('Error');
+})
+```
+
+```js
+// BookList.js
+const BookList = ({loading, books}) => {
+  if(loading) {
+    return <p>Loading...</p>
+  }
+  if (error) {
+    return <p>Error...</p>
+  }
+  return <div data-test='book-list'>
+    {
+      books.map(book => (<div className='book-item'>
+        <h2 className='title'>{book.name}</h2>
+      </div>))
+    }
+  </div>;
+}
+```
+
+### 测试期望数据
+
+最后添加 happy path 来确保成功返回数据的场景：
+
+```js
+it('render books', () => {
+  const props = {
+    books: [
+      { 'name': 'Refactoring', 'id': 1 },
+      { 'name': 'Domain-driven design', 'id': 2 },
+    ]
+  };
+  const { container } = render(<BookList {...props} />);
+  const titles = [...container.querySelectorAll('h2')].map(x => x.innerHTML);
+  expect(titles).toEqual(['Refactoring', 'Domain-driven design']);
+})
+```
+
+你可能会疑惑这是否是重复代码——我们不是已经在验收测试中测试了同样的内容么？答案是：没错但两者不完全相同。单元测试中的测试用例可以当做文档来使用；它揭示了组件需要哪些参数，相应的字段和类型。例如，在 `props` 中，很明显可以看出来组件需要 `books` 字段，值为一个数组的书籍列表数据。
+
+现在运行测试时，你可能会看到控制台打印下面这样的警告：
+
+```text
+console.error node_modules/react/cjs/react.development.js:172
+    Warning: Each child in a list should have a unique 'key' prop.
+    
+    Check the render method of "BookList." See https://fb.me/react-warning- keys for more information.
+        in div (at BookList.jsx:14)
+        in BookList (at BookList.test.jsx:32)
+        ......
+```
+
+这个警告是说：渲染一个列表的时候，React 需要为列表的每一项确定一个唯一的 key 值，就像 id 一样。我们快速修复这个问题。方法就是为循环中的每一个子项添加 `key` 属性。实际项目中可以使用唯一的 ISBN（the International Standard Book Number：国际标准书号）作为书籍 id，`key` 属性也就可以直接使用这个 id。
+
+```js
+import React from 'react';
+
+const BookList = ({loading, error, books}) => {
+  if(loading) {
+    return <p>Loading...</p>
+  }
+  if(error) {
+    return <p>Error...</p>
+  }
+  return <div data-test='book-list'>
+    {
+      books.map(book => (<div className='book-item' key={book.id}>
+        <h2 className='title'>{book.name}</h2>
+      </div>))
+    }
+  </div>;
+}
+export default BookList;
+```
+
+截止现在，所有测试仍然是通过的。
 
 ## 总结
+
+有时，我们可能会发现为代码写测试很复杂：可能有很多的外部依赖。在这种情况下，我们需要先进行重构，把依赖关系提取出来，然后再添加测试。

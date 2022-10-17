@@ -156,7 +156,194 @@ export default BookDetailContainer
 
 ## 单元测试
 
+在端到端测试中，我们只需要确保详情页有书名。如果我们加入了更多内容（书籍详情和封面），我们就在第一级的测试——单元测试——中验证它们。单元测试在验证特定的内容时比端到端测试运行速度快，基于开发者快速反馈。
+
+### 重构
+
+#### 提取信息类组件
+
+即使 `BookDetailContainer` 中的渲染内容只有一行代码，但把它提取成独立组件也是一个好主意——并命名为 `BookDetail`：
+
+```jsx
+// BookDetail.jsx
+import React from 'react'
+
+const BookDetail = ({book}) => {
+  return (<div className='detail'>
+    <h2 className='book-title'>{book.name}</h2>
+  </div>)
+}
+
+export default BookDetail
+```
+
+```jsx
+// BookDetailContainer.jsx
+const BookDetailContainer = ({match}) => {
+  const {data} = useRemoteService(`http://localhost:8080/books/${match.params.id}`, {})
+  return (<BookDetail book={data} />)
+}
+```
+
+运行所有测试，功能测试通过了，但是单元测试可能会因为依赖了 react-router 和 react-testing-library 的原因，而报出下面的错误信息：
+
+```text
+● BookList › render books
+
+Invariant failed: You should not use <Link> outside a <Router>
+```
+
+#### 测试 `MemoryRouter`
+
+为了解决上面的问题，我们需要修改 *BookList.test.js* 来支持 `<MemoryRouter>`：
+
+```jsx
+import BookList from './BookList';
+
+import {MemoryRouter as Router} from 'react-router-dom';
+
+const renderWithRouter = (component) => {
+  return {...render(<Router>
+      {component}
+    </Router>)}
+}
+```
+
+我们给 `render` 代码中加入了包裹组件。这样无论渲染什么组件，都会被传入到 `MemoryRouter` 中。然后我们把原来使用 `render` 的地方替换为 `renderWithRouter`：
+
+```jsx
+it('render books', () => {
+  const props = {
+    books: [
+      { 'name': 'Refactoring', 'id': 1 },
+      { 'name': 'Domain-driven design', 'id': 2 },
+    ]
+  }
+  const { container } = renderWithRouter(<BookList {...props} />)
+  const titles = [...container.querySelectorAll('h2')].map(x => x.innerHTML)
+  expect(titles).toEqual(['Refactoring', 'Domain-driven design'])
+})
+```
+
+### 书籍详情页
+
+#### 书名
+
+现在快速加上 *BookDetail.test.js* 中的单元测试内容来驱动实现：
+
+```jsx
+describe('BookDetail', () => {
+  it('renders title', () => {
+    const props = {
+      book: {
+        name: 'Refactoring'
+      }
+    }
+    const {container} = render(<BookDetail {...props} />)
+    const title = container.querySelector('.book-title')
+    expect(title.innerHTML).toEqual(props.book.name)
+  })
+})
+```
+
+这个测试会通过，因为我们已经渲染了 `name` 字段。
+
+#### 书籍详情
+
+再加一个单元测试：
+
+```jsx
+it('renders description', () => {
+  const props = {
+    book: {
+      name: 'Refactoring',
+      description: `Martin Fowler's Refactoring defined core ideas and techniques that hundreds of thousands of developers have used to improve their software.`
+    }
+  }
+  const { container } = render(<BookDetail {...props} />)
+  const description = container.querySelector('p.book-description')
+  expect(description.innerHTML).toEqual(props.book.description)
+})
+```
+
+直接实现它：
+
+```jsx
+const BookDetail = ({book}) => {
+  return (<div className='detail'>
+    <h2 className='book-title'>{book.name}</h2>
+    <p className='book-description'>{book.description}</p>
+  </div>)
+}
+```
+
+所有测试都通过了！不过这时候让我们回头看看，如何让代码库更好。可以看到最突出的问题是项目结构，我们创建的文件全都暴露在最外层。
+
+### 文件结构
+
+我们的文件结构还是扁平的——组件与组件之间没有继承关系，都在同一个文件夹下。这是一种坏味道。让开发者很难立刻找到需要的文件。来做一下重构。
+
+```text
+// 现在的文件结构
+src
+├── App.js
+├── BookDetail.jsx
+├── BookDetail.test.jsx
+├── BookDetailContainer.jsx
+├── BookList.jsx
+├── BookList.test.jsx
+├── BookListContainer.jsx
+├── hooks.js
+└── index.js
+```
+
+对于一个应用来说有很多种组织文件的风格。在我为不同项目尝试了多种拆分方式之后，发现按功能拆分应用更好用。
+
+#### 模块化
+
+那么我们就按功能定义两个独立文件夹：*BookDetail* 和 *BookList*：
+
+```text
+src
+├── App.js
+├── BookDetail
+│   ├── BookDetail.jsx
+│   ├── BookDetail.test.jsx
+│   └── BookDetailContainer.jsx
+├── BookList
+│   ├── BookList.jsx
+│   ├── BookList.test.jsx
+│   └── BookListContainer.jsx
+├── hooks.js
+└── index.js
+```
+
+这种结构很棒，而且更有可读性，便于开发者定位需要改动的组件位置。
+
 ## 测试数据
+
+你可能发现了在功能测试中清理全部数据带来了一些问题。运行完测试之后你在浏览器中再次进入页面，会发现没有数据。
+
+为了解决这个问题我们需要用 json-server 再加入一个数据库文件 *books.json* 放在 *stub-server* 下：
+
+```json
+{
+  "books": [
+    {"name": "Refactoring", "id": 1, "description": "Martin Fowler's Refactoring defined core ideas and techniques that hundreds of thousands of developers have used to improve their software."},
+    {"name": "Domain-driven design", "id": 2, "description": "Explains how to incorporate effective domain modeling into the software development process."},
+    {"name": "Building Microservices", "id": 3, "description": "Author Sam Newman provides you with a firm grounding in the concepts while diving into current solutions for modeling, integrating, testing, deploying, and monitoring your own autonomous services."},
+    {"name": "Acceptance Test Driven Development with React", "id": 4, "description": "This book describes how to apply the Acceptance Test Driven Development when developing a Web Application named bookish with React / Redux and other tools in react ecosystem."}
+  ]
+}
+```
+
+把 *package.json* 中的 `stub-server` 脚本命令改为：
+
+`json-server --watch books.json --port 8080`
+
+使用 `npm run stub-server` 启动服务。
+
+这时也要重新运行端到端测试。犹豫我们改变了书籍列表的数据，我们也就需要修改测试中的预期。由于服务器模拟出了全部数据，所以这里不需要 `beforeEach` 和 `afterEach`。
 
 ## 完善 UI
 

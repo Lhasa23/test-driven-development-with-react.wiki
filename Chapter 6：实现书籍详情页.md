@@ -347,7 +347,105 @@ src
 
 ## 完善 UI
 
+我们现在完成了两个有趣且有挑战性的功能。然而，用户操作界面如下图一样朴素，需要加点样式。
+
+![](images/chapter6/2.png)
+
+Material-UI 提供了许多基础和进阶 UI 组件，还有一些 helper 方法例如 `responsive` 网格系统。
+
+### 使用 `Grid` 组件系统
+
+使用 `Grid` 和 `Card` 组件美化 `BookList`：
+
+```jsx
+import React from 'react'
+import {
+  Button,
+  Card,
+  CardActionArea,
+  CardActions,
+  CardContent,
+  Grid,
+  Typography
+} from '@material-ui/core'
+import { Link } from 'react-router-dom'
+
+const BookList = ({ loading, error, books }) => {
+  const classes = useStyles()
+  if (loading) {
+    return <p>Loading...</p>
+  }
+  
+  if (error) {
+    return <p>Error...</p>
+  }
+
+  return <div data-test='book-list' className={classes.root}>
+    <Grid container spacing={3}>
+      {
+        books.map(book => (<Grid item xs={4} sm={4} key={book.id} className='book-item' >
+          <Card>
+            <CardActionArea>
+              <CardContent>
+                <Typography gutterBottom variant='h5' component='h2' className={classes.name}>
+                  {book.name}
+                </Typography>
+                <Typography variant='body2' color='textSecondary' component='p' className={classes.description}>
+                  {book.description}
+                </Typography>
+              </CardContent>
+            </CardActionArea>
+            <CardActions>
+              <Button size='small' color='primary'>
+                <Link to={`/books/${book.id}`}>View Details</Link>
+              </Button>
+            </CardActions>
+          </Card>
+        </Grid>))
+      }
+    </Grid>
+  </div>
+}
+```
+
+代码是有点多，但大部分都是修饰性标签。
+
+### 完善组件样式
+
+为了完成这一步，我们需要使用 Material-UI 的 `makeStyles` 函数，它可以通过函数组件的钩子式的调用来连接样式表。
+
+```jsx
+const useStyles = makeStyles(theme => ({
+  root: {
+    flexGrow: 1,
+  },
+  paper: {
+    padding: theme.spacing(2),
+    textAlign: 'center',
+    color: theme.palette.text.secondary,
+  },
+  name: {
+    maxHeight: 30,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+  },
+  description: {
+    maxHeight: 40,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+  }
+}))
+```
+
+我们只需要在使用样式的组件最开始调用 `useStyles` 来生成类名，然后赋值给组件的 `className` 属性：
+
+`const classes = useStyles()`
+
+![](images/chapter6/3.png)
+
 ## 处理默认值
+
+### 由 `undefined` 引起的失败测试
 
 ## 最后的变化
 

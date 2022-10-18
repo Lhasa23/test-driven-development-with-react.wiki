@@ -445,8 +445,85 @@ const useStyles = makeStyles(theme => ({
 
 ## 处理默认值
 
+不过现在有一个需求变动：后端提供的数据中有些字段可能是 `null` 值，这需要我们进行处理。例如，不能保证 `description` 字段一直存在（可能是空字符串或是 `null`）。以防万一，我们可以用书名当做书籍描述作为后备。
+
 ### 由 `undefined` 引起的失败测试
+
+基于上面的情况我们可以添加一个测试来固定它，`props` 提供的数据不包含 `description` 字段：
+
+```jsx
+it('displays the book name when no description was given', () => {
+  const props = {
+    boos: {
+      name: 'Refactoring'
+    }
+  }
+  const { container } = render(<BookDetail {...props} />)
+
+  const description = container.querySelector('p.book-description')
+  expect(description.innerHTML).toEqual(props.book.name)
+})
+```
+
+测试结果可能如下图所示：
+
+![](images/chapter6/4.png)
+
+修改一下具体实现：
+
+```jsx
+const BookDetail = ({book}) => {
+  return (<div className='detail'>
+    <h2 className='book-title'>{book.name}</h2>
+    <p className='book-description'>{book.description ? book.description : book.name}</p>
+  </div>)
+}
+```
+
+注意这里使用了三元运算符。现在看起来很直观，但是一旦涉及到逻辑改动很快就会复杂起来。更好的做法是把表达式提取成一个单独的函数。例如，我们使用提取函数的手法把潜在的变化隔离成一个纯计算函数。
+
+```jsx
+const getDescriptionFor = (book) => {
+  return book.description ? book.description : book.name
+}
+
+const BookDetail = ({book}) => {
+  return (<div className='detail'>
+    <h2 className='book-title'>{book.name}</h2>
+    <p className='book-description'>{getDescriptionFor(book)}</p>
+  </div>)
+}
+```
+
+这个分离渲染和计算的方法，可以让代码变得更易测试和更可读。
 
 ## 最后的变化
 
+现在需要考虑另一个变化：如果 `description` 的长度超过 300 个字，我们需要在 300 个字处截断内容并展示 `show more ...` 链接。用户点击链接即可看到完整内容。
+
+可以为这种情景加一个测试：
+
+```jsx
+it('Shows *more* link when description is too long', () => {
+  const props = {
+    book: {
+      name: 'Refactoring',
+      description: 'The book about how to do refactoring ....'
+    }
+  }
+  const { container } = render(<BookDetail {...props} />)
+  const link = container.querySelector('a.show-more')
+  const title = container.querySelector('p.book-description')
+
+  expect(link.innerHTML).toEqual('Show more')
+  expect(title.innerHTML).toEqual('The book about how to do refactoring ....')
+})
+```
+
+这个测试也将驱动我们贴合需求的实现并修改代码。一旦所有测试通过，我们就可以重构了：提取函数，创建新文件，移动函数或类，重命名变量或者修改文件结构等等。
+
+这是一个永无止境的过程。我们永远有提升的空间。当我们时间充足，我们可以重复进行这一过程，直到代码变得干净整洁，且具备自文档性。
+
 ## 总结
+
+本章中，我们使用验收测试的方式驱动实现了书籍详情功能；学习了如何渐进式的重构。下一章我们将深入学习 stub 的测试方法。

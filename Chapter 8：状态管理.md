@@ -28,15 +28,153 @@ Redux 文档定义：Redux 是一个 JavaScript 应用的可预测的状态容�
 
 ### Redux 的三原则
 
+- 单一来源
+- 状态只读
+- 由纯函数修改值
+
+在 Redux 中，所有状态都被存储在一个单一全局源内部。任何时间下，这个源都会被映射到视图中。当发生变化时——例如，一个用户点击按钮，一个定时器执行，或是后端异步请求返回——会创建一个 action，通过对象的格式描述发生了什么。
+
+Actions 以 JavaScript 对象的形式携带了信息，信息从应用传递到状态中。
+
+一旦 action 创建，它会经过一个名叫 `reducer` 的纯函数。`reducer` 限定了应用状态变化的方式然后给 action 回应，触发另一个视图的重绘。它获取 action 和上一次的状态，返回一个新状态。执行逻辑与过程如下所示：
+
+![](images/chapter8/2.png)
+
+由于 React 提供了虚拟 DOM 机制，UI 重绘的代价会很小。
+
 ## 解耦数据与视图
+
+如果深入研究一下 `useRemoteService` 钩子，你会注意到它里面同时做了很多事情：
+
+```js
+export const useRemoteService = (initialUrl, initialData) => {
+  const [data, setData] = useState(initialData)
+  const [url, setUrl] = useState(initialUrl)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState(false)
+  
+  useEffect(() => {
+    const fetchBooks = async () => {
+      setError(false)
+      setLoading(true)
+      try {
+        const res = await axios.get(url)
+        setData(res.data)
+      } catch (e) {
+        setError(true)
+      } finally {
+        setLoading(false)
+      }
+    }
+  }, [url])
+  return {data, loading, error, setUrl}
+}
+```
+
+1. 向外部服务器请求了数据
+2. 要关注 URL 变化
+3. 管理许多状态，包括 `loading` 和 `error`
+
+它管理的所有状态中，有一些总是会一起变化，例如：
+
+```text
+{
+    data: [],
+    loading: false,
+    error: false
+}
+
+or
+
+{
+    error: true
+}
+```
+
+不过想看出这些依赖需要下点功夫。
+
+理想状态下，我们可以重写容器对象在其中触发数据请求，例如 `BookDetailContainer`：
+
+```jsx
+const BookDetailContainer = ({match}) => {
+  const book = fetchBookById(match.params.id)
+  return (<BookDetail book={book} />)
+}
+```
+
+`fetchBookById` 可以是一个同步函数，也可以是同步的远程调用；但是对于 `BookDetailContainer` 来说这两种都没有区别。我们先前提到过，状态存储可以维护全局的所有组件中的状态。无论 UI 在什么时候触发 action，产生了一些变化，相应的数据更新就会被发送到对应的组件中触发重绘。
+
+这就是为什么状态管理容器可以帮助我们。容器帮我们处理了具体细节，包括监听变化，触发 actions，更新状态，广播变化。
 
 ## View = f(state)
 
+在 React 社区（有趣的是，这个公式在很久以前还是桌面应用主流场景的时候，已经被广泛的讨论了，更多内容可以在最后的 *延伸阅读* 小节看到）中有一个很知名的公式：`view = f(state)`。它的意思是视图层只是关于状态的函数。这里的状态 `state` 代表应用状态的快照。例如，当用户打开 Bookish 首页时，数据快照可能如下：
+
+```js
+const state = {
+  books: [
+    {'name': 'Refactoring', 'id': 1, 'description': 'Refactoring'},
+    {'name': 'Domain-driven design', 'id': 2, 'description': 'Domain-driven design'},
+    {'name': 'Building Microservices', 'id': 3, 'description': 'Building Microservices'}
+  ],
+  term: ''
+}
+```
+
+当用户在搜索框中输入 Domain，快照可能如下：
+
+```js
+const state = {
+  books: [
+    {'name': 'Domain-driven design', 'id': 2, 'description': 'Domain-driven design'}
+  ],
+  term: 'Domain'
+}
+```
+
+这两种数据状态分别可以代表应用在某一时刻的状态。根据 `view = f(state)`，对于给定的 `state`，`view` 的表现都是可以预测的。因此应用开发者唯一要关心的就是如何处理数据，而 UI 则会自动渲染。
+
+我知道这听起来很简单，但公式只表示相对关系（Redux 首次发布于 2015 年），现实应用会复杂许多。
+
 ## 实现状态管理
+
+使用 Redux 作为状态管理，我们需要处理好相应的三部分：action，reducer 以及全局 store。首先准备环境。
 
 ### 环境设置
 
+首先，我们需要安装 Redux 相关的包：
+
+`npm install --save redux redux-thunk history react-router-redux reselect`
+
 ### 从 Action 开始
+
+Redux 的 action 是一种承载应用的信息，发送数据到 store 的函数。类似于其他 GUI 应用中的事件。发送数据到 store 的过程，被称作 dispatch。
+
+action 是一个很好的切入点——它会让我们仔细思考组件间的交互，以及组件与外界的交互。
+
+以 `BookListContainer` 为例。我们期望它可以设置查询关键字。
+
+创建一个 *redux* 文件夹，并在其中创建一个子文件夹 *actions*，在其中添加测试 *action.test.js*：
+
+```js
+import { setSearchTerm } from './actions'
+
+describe('BookListContainer related actions', () => {
+  it('Sets the search keyword', () => {
+    const term = ''
+    const expected = {
+      type: 'SET_SEARCH_TERM',
+      term
+    }
+    const action = setSearchTerm(term)
+    expect(action).toEqual(expected)
+  })
+})
+```
+
+这个测试做出了一些断言：当搜索关键字传入给定的 `setSearchTerm` action 生成器时，action 会被创建。
+
+action 生成器，意如其名，会创建一个 action 并且通常会与用户交互事件（鼠标点击，键盘）绑定。
 
 #### 异步 Actions
 
@@ -58,4 +196,4 @@ Redux 文档定义：Redux 是一个 JavaScript 应用的可预测的状态容�
 
 ## 总结
 
-## 补充阅读
+## 延伸阅读

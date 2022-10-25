@@ -176,7 +176,27 @@ describe('BookListContainer related actions', () => {
 
 action 生成器，意如其名，会创建一个 action 并且通常会与用户交互事件（鼠标点击，键盘）绑定。
 
+不过现在 `setSearchTerm` 还只是一个空函数，在 *actions.js* 中定义一下，然后做一个简单的实现：
+
+```js
+// actions.js
+
+export const setSearchTerm = (term) => {
+  return { type: 'SET_SEARCH_TERM', term }
+}
+```
+
+actions 有一个 `type` 属性，标志着传递的通道（由哪个监听器监听该 `type` 的事件），至于其他属性都可以由我们自定义。
+
+`setSearchTerm` 接受任何字符串作为搜索关键字，返回一个 `type` 为 `SET_SEARCH_TERM` 的 action。
+
+小菜一碟！
+
+需要注意的是，不是一定需要把搜索关键字存在 store 中。这取决于开发者决定吧这些状态放在哪里。一个比较好的做法是尽可能保持 store 扁平且简单。可以由其他地方计算得出的任何数据都不应该存在 store 中，大多数情况下，组件内部不涉及外部交互的状态就应该放在组件内部维护。
+
 #### 异步 Actions
+
+
 
 #### 失败的场景
 

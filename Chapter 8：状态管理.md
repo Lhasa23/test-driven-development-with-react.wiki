@@ -196,24 +196,482 @@ actions 有一个 `type` 属性，标志着传递的通道（由哪个监听器�
 
 #### 异步 Actions
 
+不过异步 actions 就变得有点复杂了。为了让它可以运行，我们需要配置 redux-thunk 并且创建一个 mock store（为测试用）。
 
+redux-thunk 是一个中间件（中间件会拦截发送给 store 的所有 action，然后根据某些条件操作它们，例如，做统计或打印），允许 action 生成器返回一个函数而非一个 action。这意味着我们可以延迟分发 action，或者是基于某种条件分发，这就为异步 actions 提供了可能。
+
+先安装 redux-mock-store 的依赖：
+
+`npm install redux-mock-store --save-dev`
+
+写测试前，先在 *actions.test.js* 中创建一个 `mockStore`：
+
+```js
+import configureMockStore from 'redux-mock-store'
+import thunk from 'redux-thunk'
+
+const middlewares = [thunk]
+const mockStore = configureMockStore(middlewares)
+```
+
+然后定义正常逻辑测试（happy path），假设网络已经准备好，可以获取到服务器数据（记得要 `import` axios）：
+
+```js
+it('Fetches data successfully', () => {
+  const books = [
+    { id: 1, name: 'Refactoring' },
+    { id: 2, name: 'Domain-driven design' },
+  ]
+  axios.get = jest
+    .fn()
+    .mockImplementation(() => Promise.resolve({ data: books }))
+  
+  const expectedActions = [
+    { type: 'FETCH_BOOKS_PENDING' },
+    { type: 'FETCH_BOOKS_SUCCESS', books }
+  ]
+  
+  const store = mockStore({ books: [] })
+  
+  return store.dispatch(fetchBooks('')).then(() => {
+    expect(store.getActions()).toEqual(expectedActions)
+  })
+})
+```
+
+上面的测试中，我们期望 `fetchBooks` 将会创建两个 actions：一个表示请求被发送了，另一个表示接收到回应。
+
+请求的过程使用 axios 来支持，所以可以使用 `jest.fn().mockImplementation()` 来模拟。它会截获对 `axios.get` 的调用，然后调用我们在其中定义的函数，因此测试中并没有发送一个真实的 HTTP 请求。
+
+```js
+axios.get = jest.fn().mockImplementation(
+  () => Promise.resolve({ data: books })
+)
+```
+
+下面是在 *actions.js* 中的具体实现：
+
+```js
+import axios from 'axios'
+
+export const fetchBooks = () => {
+  return (dispatch) => {
+    dispatch({ type: 'FETCH_BOOKS_PENDING' })
+    return axios.get(`http://localhost:8080/books`).then((res) => {
+      dispatch({ type: 'FETCH_BOOKS_SUCCESS', books: res.data })
+    })
+  }
+}
+```
+
+首先，我们触发了 `FETCH_BOOKS_PENDING` action 并且调用了 `axios.get`。当 Promise 正常解决时，我们就可以触发 `FETCH_BOOKS_SUCCESS` action 并发送返回值作为数据。
 
 #### 失败的场景
 
+对于网络连接失败的测试，我们同样可以使用 `jest.fn().mockImplementation()` 来模拟：
+
+```js
+axios.get = jest.fn().mockImplementation(
+  () => Promise.reject({ message: 'Something went wrong' })
+)
+```
+
+然后期望请求失败的 action 被触发：
+
+```js
+it('Fetch data with error', () => {
+  axios.get = jest.fn().mockImplementation(
+    () => Promise.reject({ message: 'Something went wrong' })
+  ) 
+  
+  const expectedActions = [
+    { type: 'FETCH_BOOKS_PENDING' },
+    { type: 'FETCH_BOOKS_FAILED', err: 'Something went wrong' }
+  ]
+  const store = mockStore({ books: [] })
+  
+  return store.dispatch(fetchBooks('')).then(() => {
+    expect(store.getActions()).toEqual(expectedActions)
+  })
+})
+```
+
+具体实现中我们用 `catch` 来捕获 Promise 的错误状态：
+
+```js
+export const fetchBooks = () => {
+  return (dispatch) => {
+    dispatch({ type: 'FETCH_BOOKS_PENDING' })
+    return axios.get(`http://localhost:8080/books`).then((res) => {
+      dispatch({ type: 'FETCH_BOOKS_SUCCESS', books: res.data })
+    }).catch((err) => {
+      dispatch({ type: 'FETCH_BOOKS_FAILED', err: err.message })
+    })
+  }
+}
+```
+
 #### 搜索的 Action
+
+我们期望 `fetchBooks` 可以使用搜索关键字 `term`，来实现按需搜索的功能。
+
+需要注意我们在测试中的 `mockStore` 的关键字 `term` 设置为 `domain`，然后更新 `fetchBooks` 使其支持一个查询参数：
+
+```js
+it('Search data with term', () => {
+  const books = [
+    { id: 1, name: 'Refactoring' },
+    { id: 2, name: 'Domain-driven design' },
+  ]
+
+  axios.get = jest.fn().mockImplementation(
+    () => Promise.resolve({ data: books })
+  )
+  const store = mockStore({ books: [] })
+  
+  return store.dispatch(fetchBooks()).then(() => {
+    expect(axios.get).toHaveBeenCalledWith('http://localhost:8080/books?q=domain')
+  })
+})
+```
 
 #### 重构
 
+现在 actions 的测试与实现里还有许多写死的代码，神秘的字符串。我们可以把他们提取到一个公用的地方，使用者引入使用。创建一个 *types.js* 文件：
+
+```js
+export const SET_SEARCH_TERM = 'SET_SEARCH_TERM'
+export const FETCH_BOOKS_PENDING = 'FETCH_BOOKS_PENDING'
+export const FETCH_BOOKS_SUCCESS = 'FETCH_BOOKS_SUCCESS'
+export const FETCH_BOOKS_FAILED = 'FETCH_BOOKS_FAILED'
+```
+
+在使用的地方换成引入：
+
+```js
+import * as types from './types'
+
+const expectedActions = [
+  { type: types.FETCH_BOOKS_PENDING },
+  { type: types.FETCH_BOOKS_SUCCESS, books }
+]
+```
+
 ## Reducer
 
-## 整合 Redux 状态测试
+Redux 中的 `reducer` 是一个纯函数——输入不变时输出永远相同。`reducer` 负责管理由回应触发的 action 发送至 store 的应用状态的变动。
+
+实现 `reducer` 很简单。例如，在 *reducers/reducer.test.js* 中测试 `FETCH_BOOKS_PENDING` 和 `FETCH_BOOK_SUCCESS`：
+
+```js
+import reducer from './reducer'
+import * as types from '../types'
+
+describe('Reducer', () => {
+  it('Show loading when request is sent', () => {
+    const initState = { loading: false }
+    
+    const action = { type: types.FETCH_BOOKS_PENDING }
+    const state = reducer(initState, action)
+    
+    expect(state.loading).toBeTruthy()
+  })
+  
+  it('Add books to state when request successful', () => {
+    const books = [
+      { id: 1, name: 'Refactoring' },
+      { id: 2, name: 'Domain-driven design' },
+    ]
+    const action = {
+      type: types.FETCH_BOOKS_SUCCESS,
+      books
+    }
+    
+    const  state = reducer([], action)
+    expect(state.books).toBe(books)
+  })
+})
+```
+
+我们期望 `reducer` 接收到 `FETCH_BOOKS_PENDING` 的 action 时 `loading` 为 `true`；接收到 `FETCH_BOOKS_SUCCESS` 的 action 时请求成功，获取到书籍列表数据。
+
+```js
+import * as types from '../types'
+
+const reducer = (state = [], action) => {
+  switch (action.type) {
+    case types.FETCH_BOOKS_PENDING:
+      return { ...state, loading: true }
+    case types.FETCH_BOOKS_SUCCESS:
+      return { books: action.books }
+    default:
+      return state
+  }
+}
+
+export default reducer
+```
+
+action 生成器的测试有点像是 Java 中[值-对象](https://martinfowler.com/bliki/ValueObject.html)测试，`reducer` 的测试可以跟静态 `util` 类的测试对比来看。在 React 社区，开发者更倾向于把 action + reducer + store 整合为集成测试。对我个人来说，我不会直接测试这些代码。而他们甚至会在配置中使用 `modulePathIgnorePatterns` 来精确忽略对应的测试。我们下一节再深入学习它们吧。
+
+## Redux Store 的集成测试
+
+在 *src* 文件夹下创建 *store.test.js*：
+
+```js
+import axios from 'axios'
+
+import * as actions from './redux/actions/actions'
+import store from './store'
+
+describe('Store', () => {
+  const books = [
+    { id: 1, name: 'Refactoring' }
+  ]
+  
+  it('Fetch books from remote', () => {
+    axios.get = jest.fn().mockImplementation(
+      () => Promise.resolve({ data: books })
+    )
+    
+    return store.dispatch(actions.fetchBooks()).then(() => {
+      const state = store.getState()
+      expect(state.books.length).toEqual(1)
+      expect(state.books).toEqual(books)
+    })
+  })
+})
+```
+
+然后我们创建 *store.js* 文件。引入之前定义好的 `actions`，创建一个真实的 store，它会返回一个正确的响应。引入真实的 `reducers` 并且通过 redux 提供的 `createStore` 函数创建一个 store：
+
+```js
+import { applyMiddleware, createStore, compose } from 'redux'
+import thunk from 'redux-thunk'
+
+import reducer from './redux/reducers/reducer'
+
+const initialState = {}
+const middlewares = [thunk]
+const composedEnhancers = compose(
+  applyMiddleware(middlewares)
+)
+
+const store = createStore(
+  reducer,
+  initialState,
+  composedEnhancers
+)
+
+export default store
+```
+
+这就是我们的集成测试——囊括了 action + reducer + store。这类测试比单元测试更大更重，但它有一个独特的优点：它描述了其中的每一个单独的元素组合在一起工作可以获得正确的结果。
+
+现在更新一下 `fetchBook` 的实现：
+
+```js
+export const fetchBooks = () => {
+  return (dispatch, getState) => {
+    dispatch({ type: types.FETCH_BOOKS_PENDING })
+    const state = getState()
+    return axios.get(`http://localhost:8080/books?q=${state.term || ''}`).then((res) => {
+      dispatch({ type: types.FETCH_BOOKS_SUCCESS, books: res.data })
+    }).catch((err) => {
+      dispatch({type: types.FETCH_BOOKS_FAILED, err: err.message})
+    })
+  }
+}
+```
+
+你也需要对 `mockStore` 关于 `term` 搜索数据的测试进行更新。
+
+现在，我们可以为搜索功能添加另一个集成测试：
+
+```js
+it('Performs a search', () => {
+  axios.get = jest.fn().mockImplementation(
+    () => Promise.resolve({ data: books })
+  )
+  store.dispatch(actions.setSearchTerm('domain'))
+  
+  return store.dispatch(actions.fetchBooks()).then(() => {
+    const state = store.getState()
+    
+    expect(state.term).toEqual('domain')
+    expect(axios.get).toHaveBeenCalledWith('http://localhost:8080/books?q=domain')
+  })
+})
+```
 
 ## 迁移应用
 
+下一步是把应用数据迁移给 Redux 管理。因为我们有充足的验收测试，所以不用担心会破坏现有功能。
+
+首先，我们需要安装 react-redux 依赖：
+
+`npm install react-redux`
+
+`Provider` 组件可用于传递 store。在 *index.js* 中写入 `Provider` 就可以在整个组件树上共享 store 状态：
+
+```js
+import { Provider } from 'react-redux'
+import store from './store'
+
+const root = <Provider store={store}>
+  <Router>
+    <App />
+  </Router>
+</Provider>
+
+ReactDom.render(root, document.getElementById('root'))
+```
+
+展示性组件是无状态的（`BookList`），所以不用管它们——我们的迁移只需要顾及到容器组件。例如 `BookListContainer`，就会有很大的改动，数据获取会委托给 actions：
+
+```jsx
+const dispatch = useDispatch()
+
+useEffect(() => {
+  dispatch(actions.fetchBooks(term))
+}, [term])
+```
+
+`useDispatch` 需要从 react-redux 中引入，可被用于触发一个 action——`fetchBooks`。
+
+无论 `BookListContainer` 中的 `term` 状态何时变化，都会触发 `fetchBooks`。等到服务器返回数据后，我们可以使用一个 selector 从状态中派生出我们需要的数据。这么做是因为要尽量保证 store 的独立性，为了坚持 Redux 的良好原则而使用 selector。selector 函数接受 store 状态作为参数，返回基于传入状态而变化的数据。
+
+我们可以用 Redux 提供的 `useSelector` 钩子：
+
+`const books = useSelector(state => state.books)`
+
+或者自定义一个函数来完成状态映射。我推荐后者，通过使用 reselect 库，它提供了一个可组合的 `selector` 和可缓存的结果（这意味着它会在内部保存计算结果，直到计算依赖的变量变化并缓存新的计算结果）。这样会提升应用的性能，特别是那些有大型 store 的应用。先安装依赖库：
+
+`npm install reselect`
+
+创建 *redux/selector.js* 并在其中定义一个 selector：
+
+```js
+import { createSelector } from 'reselect'
+
+const bookListSelector = createSelector([
+  state => state.books,
+  state => state.loading,
+  state => state.error,
+], (books, loading, error) => ({books, loading, error}))
+
+export default bookListSelector
+```
+
+`createSelector` 接受两个参数，第一个是输入 `useSelector` 参数的数组，第二个参数是一个转换函数，返回值是一个被缓存的 selector。不过现在转换函数并没有定义转换，直接返回了状态的值。
+
+最后，把上面的工作组合起来：
+
+```jsx
+import bookListSelector from '../../redux/selectors/selector'
+
+const BookListContainer = () => {
+  const [term, setTerm] = useState()
+  const dispatch = useDispatch()
+  
+  useEffect(() => {
+    dispatch(actions.fetchBooks())
+  }, [term, dispatch])
+  
+  const onSearch = (event) => {
+    dispatch(actions.setSearchTerm(event.target.value))
+    dispatch(actions.fetchBooks())
+  }
+  
+  const { books, loading, error } = useSelector(bookListSelector)
+  
+  return (
+    <>
+      <SearchBox term={term} onSearch={onSearch} />
+      <BookList books={books} loading={loading} error={error} />
+    </>
+  )
+}
+```
+
 ### 测试容器
+
+现在仔细看一下 `BookListContainer`，你会发现现在它的内容难以被单元测试测试。这是因为它有外部依赖如 actions 和网络请求。
+
+我们不希望测试中使用真实网络，所以要找到一种方法模拟网络。幸运的是 axios-mock-adapter 正为此而生：
+
+`npm install axios-mock-adapter --save-dev`
+
+在 *BookListContainer.test.jsx* 中引入依赖并创建一个虚拟网络 `mock`，使用 `mock.onGet()` 模拟请求，在 `reply` 中提供期望结果。代码如下：
+
+```jsx
+it('renders', async () => {
+  const mock = new MockAdapter(axios)
+  mock.onGet('http://localhost:8080/books?q=').reply(200, [
+    {'name': 'Refactoring', 'id': 1},
+    {'name': 'Acceptance tests driven development with React', 'id': 2},
+  ])
+  const {findByText} = renderWithProvider(<BookListContainer/>)
+
+  const book1 = await findByText('Refactoring')
+  const book2 = await findByText('Acceptance tests driven development with React')
+
+  expect(book1).toBeInTheDocument()
+  expect(book2).toBeInTheDocument()
+})
+```
+
+要注意的是我们使用另一个包围函数——`renderWithProvider`——来避免由 provider 外部调用 `useDispatch` 产生的错误。react-redux 期望这个钩子在 `<Provider>` 内被调用：
+
+```jsx
+const renderWithProvider = (component) => {
+  return {...render(<Provider store={store}>
+      <Router>
+        {component}
+      </Router>
+    </Provider>
+  )}
+}
+```
+
+在这里，我们使用与项目中相同的 store。不过我们也可以定义专用于测试的静态 store。
+
+另外我们用了 `toBeInTheDocument` 断言，是从 @testing-library/jest-dom 中引入的：
+
+`npm install @testing-library/jest-dom --save-dev`
+
+因为我们已经在 cypress 的测试中覆盖了这个功能，所以你可能会好奇这里又测一遍这个功能是为什么。这是因为这里可以写更多的测试而且执行更快。例如，如果我们想要确保网络连接失败时，页面上要展示相应的错误信息。导致网络连接失败的原因可能多种多样，用较慢的 cypress 来测试这么多种可能性并不是个明智的选择。相反，一个简单的集成测试就能满足我们的需求了：
+
+```jsx
+it('something went wrong', async () => {
+  const mock = new MockAdapter(axios)
+  mock.onGet('http://localhost:8080/books?q=').networkError()
+  const { findByText } = renderWithProvider(<BookListContainer />)
+  
+  const error = await findByText('Error...')
+  expect(error).toBeInTheDocument()
+})
+```
+
+通过使用 axios-mock-adapter，你可以轻松地模拟不同的网络状态，或者甚至是测试数据结构发生变化时组件如何处理。
+
+我们也需要为 reducer 的 `switch` 添加一种分支，来确保错误状态被加入状态中。
+
+```js
+//......
+case types.FETCH_BOOKS_FAILED:
+  return { ...state, loading: false, error: true}
+//......
+```
 
 ### 获取书籍详情
 
 ## 总结
 
+本章介绍了状态管理库 Redux。
+
 ## 延伸阅读
+
+虽然为自己的应用设计一套 store 的框架还挺难的，不过你可能会需要一些提示。下面的内容是关于如何以一种易拓展易操作的方式设计 store：[https://medium.com/javascript-scene/10-tips-for-better-redux-architecture-69250425af44](https://medium.com/javascript-scene/10-tips-for-better-redux-architecture-69250425af44)
+
+下面的文章关于 GUI 架构，Martin Fowler 描述了同步观察者模式，已经非常接近现在的 web 应用架构了：[https://martinfowler.com/eaaDev/uiArchs.html](https://martinfowler.com/eaaDev/uiArchs.html)

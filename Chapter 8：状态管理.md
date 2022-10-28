@@ -666,9 +666,111 @@ case types.FETCH_BOOKS_FAILED:
 
 ### 获取书籍详情
 
+现在对 `BookDetailContainer` 进行迁移，需要一个新的 action 来支持：
+
+```jsx
+it('Fetch book by id', () => {
+  const book = { id: 1, name: 'Refactoring' }
+  axios.get = jest.fn().mockImplementation(() => Promise.resolve({ data: book }))
+  
+  const store = mockStore({ list: { books: [], term: '' } })
+  return store.dispatch(fetchBook(1)).then(() => {
+    expect(axios.get).toHaveBeenCalledWith('http://localhost:8080/books/1')
+  })
+})
+```
+
+我们可以以 `fetchBooks` 的内容为基础，修改出现在需要的 `fetchABook`。它需要一个 `id` 作为参数：
+
+```js
+export const fetchABook = (id) => {
+  return (dispatch) => {
+    dispatch({ type: types.FETCH_BOOK_PENDING })
+    return axios.get(`http://localhost:8080/books/${id}`).then((res) => {
+      dispatch({ type: types.FETCH_BOOK_SUCCESS, book: res.data })
+    }).catch((err) => {
+      dispatch({ type: types.types.FETCH_BOOK_FAILED, err: err.message })
+    })
+  }
+}
+```
+
+store 的集成测试也类似：
+
+```js
+it('Fetch a book from remote', () => {
+  axios.get = jest.fn().mockImplementation(() => Promise.resolve({data: books[0]}))
+
+  return store.dispatch(actions.fetchABook(1)).then(() => {
+    const state = store.getState()
+    expect(state.book).toEqual(books[0])
+  })
+})
+```
+
+`BookDetailContainer` 就可以被简化为：
+
+```jsx
+const BookDetailContainer = ({match}) => {
+  const dispatch = useDispatch()
+  
+  useEffect(() => {
+    dispatch(actions.fetchABook(match.params.id))
+  }, [])
+  
+  const book = useSelector(state => state.detail)
+  
+  return (<BookDetail book={book} />)
+}
+
+export default BookDetailContainer
+```
+
+因为这部分代码已经由 Redux 的测试覆盖了，所以无需再测试它。我们的任务是要保证 `BookDetailContainer` 正常运行：
+
+```jsx
+describe('BookDetailContainer', () => {
+  it('renders', async () => {
+    const props = {
+      match: {
+        params: {
+          id: 2
+        }
+      }
+    }
+    
+    const mock = new MockADApter(axios)
+    mock.onGet('http://localhost:8080/books/2').reply(200, {
+      name: 'Acceptance tests driven development with React', id: 2
+    })
+    
+    const { findByText } = renderWithProvider(<BookDetailContainer {...props} />)
+    const book = await findByText('Acceptance tests driven development with React')
+    expect(book).toBeInTheDocument()
+  })
+})
+```
+
+到现在我们已经完成了 Redux 的全部迁移，测试覆盖率如下：
+
+![](images/chapter8/3.png)
+
+回顾一下我们在这一节做了什么：
+- actions，reducers 的单元测试
+- action + reducer + store 的集成测试
+- 验收测试保持通过
+
+非常棒的成果！
+
 ## 总结
 
-本章介绍了状态管理库 Redux。
+本章介绍了状态管理库 Redux。通过 actions，reducers 的单元测试我们开发了必要的 Redux 组件。完成必要的重构后，把容器类 UI 组件迁移至 Redux 管理。
+
+完成迁移后，容器类组件可以被直接测试了，于是为它们添加了一些单元测试。
+
+对于从开头强调到现在的先写测试来说，后写测试可能会有点奇怪。不过你可以把这里看作是重构的一环。处理遗留代码的时候也会面临类似的问题。这些时候代码通常难以测试；需要做出大量改动来写测试。面对这种情况，首先要写最高级的测试（验收测试）来保证业务需求不被破坏。然后再拆分重构代码，修改实现，补齐单元测试。
+
+这些单元测试不只是验证功能，而且还兼有文档的功能。别的团队的开发者可以根据测试来反推组件功能。
 
 ## 延伸阅读
 

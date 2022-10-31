@@ -454,7 +454,7 @@ import reducer from './redux/reducers/reducer'
 const initialState = {}
 const middlewares = [thunk]
 const composedEnhancers = compose(
-  applyMiddleware(middlewares)
+  applyMiddleware(...middlewares)
 )
 
 const store = createStore(

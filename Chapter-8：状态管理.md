@@ -739,7 +739,7 @@ describe('BookDetailContainer', () => {
       }
     }
     
-    const mock = new MockADApter(axios)
+    const mock = new MockAdapter(axios)
     mock.onGet('http://localhost:8080/books/2').reply(200, {
       name: 'Acceptance tests driven development with React', id: 2
     })

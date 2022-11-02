@@ -194,9 +194,90 @@ return (<div className='detail'>
 
 ## 端对端测试
 
-### Redux Action
+你应该已经注意到了我们写的这个功能是从 `ReviewList` 的单元测试开始的。这是因为现在所有的改动都还是静态的——暂时还没有用户行为交互。不过你也可以从端到端测试开始——自上向下——或者像如今这样自下向上。我推荐从组件测试开始，因为这样的反馈更快一点，快速驱动我们的实现。
+
+端到端测试可以如下描述：去到书籍详情页，找到输入框，向输入框填充一些内容然后点击提交按钮。最终，我们期望内容被提交并被展示在页面上：
+
+```js
+it('Write a review for a book', () => {
+  gotoNthBookInTheList(0)
+  checkBookDetail('Refactoring')
+  
+  cy.get('input[name="name"]').type('Juntao Qiu')
+  cy.get('textarea[name="content"]').type('Excellent work!')
+  cy.get('button[name="submit"]').click()
+  
+  cy.get('div[data-test="reviews-container"] .review').should('have.lengeth', 1)
+})
+```
+
+点击后测试会失败（如下图），这是因为填充的数据没有发送到服务端保存起来，服务端也没有返回新的评价数据进行重绘。
+
+![](images/chapter9/1.png)
+
+为了实现这个测试，我们需要去 Redux 中新增一个 action。
+
+### 新增 action
+
+我们已经学习了 actions 可以接管所有网络活动和行为。所以首先定义一个创建评价的 action：
+
+```js
+it('Save a review for a book', () => {
+  const review = {
+    name: 'Juntao Qiu',
+    content: 'Excellent work!'
+  }
+  axios.post = jest.fn().mockImplementation(() => Promise.resolve({}))
+  const store = mockStore({ books: [], term: '' })
+  
+  return store.dispatch(saveReview(1, review)).then(() => {
+    expect(axios.post).toHaveBeenCalledWith('http://localhost:8080/books/1', review)
+  })
+})
+```
+
+假设当触发 `http://localhost:8080/books/1` `POST` 请求时会把一些数据发送给后端，在 `id` 为 1 的书籍下创建一条评价。
+
+```json
+{
+  "name": "Juntao Qiu",
+  "content": "Excellent work!"
+}
+```
+
+创建一个异步 action 对现在的我们来说应该很轻松了吧：
+
+```js
+export const saveReview = (id, review) => {
+  return (dispatch) => {
+    dispatch({type: types.SAVE_BOOK_REVIEW_PENDING})
+    return axios.post(`http://localhost:8080/books/${id}`, review).then((res) => {
+      dispatch({type: types.SAVE_BOOK_REVIEW_SUCCESS, payload: res.data})
+    }).catch((err) => {
+      dispatch({type: types.SAVE_BOOK_REVIEW_FAILED, err: err.message})
+    })
+  }
+}
+```
+
+然后我们在 `BookDetail` 组件中加入 `onClick` 事件：
+
+```jsx
+<Button
+  variant='contained'
+  color='primary'
+  name='submit'
+  onClick={() => dispatch(actions.saveReview(book.id, {name, content}))}
+>
+  Submit
+</Button>
+```
+
+`BookDetail` 的单元测试现在可能会抛出异常，因为 `useDispatch` 钩子只能在 `Provider` 标签内使用。可以通过使用之前定义的 `renderWithProvider` 来修复这个问题。
 
 ### 自定义 json-server
+
+
 
 ### 重构
 

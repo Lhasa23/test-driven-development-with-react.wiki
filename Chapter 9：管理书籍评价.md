@@ -277,9 +277,209 @@ export const saveReview = (id, review) => {
 
 ### 自定义 json-server
 
+之前的工作中我们使用 json-server 简化了后端 API 的功能。现在需要对它进行一些小提升来实现新需求。我们期望评价数据是一本书籍数据的子数据，可以通过 `/books/1/reviews` 来请求特定书籍的评价数据。
 
+另外，`/books/1` 请求到的数据中也要内嵌评价数据。这会让书籍详情页渲染评价内容更方便。新增的 API 可以通过在 json-server 定义一个新路由实现：
+
+```js
+server.use(jsonServer.rewriter({
+  '/books/:id': '/books/:id?_embed=reviews'
+}))
+
+server.use(router)
+```
+
+然后只要访问 `/books/1`，返回结果中就会带着评价数据。
+
+这样的请求：
+
+`curl http://localhost:8080/books/1`
+
+会受到这样的返回：
+
+```json
+{
+  "name": "Refactoring",
+  "id": 1,
+  "description": "Refactoring",
+  "reviews": [
+    {
+      "name": "Juntao",
+      "content": "Very great book",
+      "bookId": 1,
+      "id": 1
+    }
+  ]
+}
+```
+
+做的不错！而且现在如果向 `http://localhost:8080/books/1/reviews` 发送一些数据，就会在 `id` 为 1 的书籍下创建一条评价数据。
+
+所以现在就可以通过表单创建评价了。注意一下服务器返回的 201 http 码的意思是评价数据被接受（创建成功）。
+
+![](images/chapter9/2.png)
+
+当然了，创建完成后需要刷新页面才能看到新增的评价：
+
+```jsx
+export const saveReview = (id, review) => {
+  const config = {
+    herders: {
+      'Content-Type': 'application/json'
+    }
+  }
+  
+  return (dispatch) => {
+    dispatch({type: types.SAVE_BOOK_REVIEW_PENDING})
+    return axios
+      .post(`http://localhost:8080/books/${id}/reviews`, JSON.stringify(review), config)
+      .then((res) => {
+        dispatch({type: types.SAVE_BOOK_REVIEW_SUCCESS, payload: res.data})
+        dispatch(fetchABook(id))
+      })
+      .catch((err) => {
+        dispatch({type: types.SAVE_BOOK_REVIEW_FAILED, err: err.message})
+      })
+  }
+}
+```
+
+要注意的是这里多加了一行 `dispatch(fetchABook(id))`。它是用来更新评价信息。不过重新运行测试会发现创建评价会失败，这是因为测试用例的上一次执行结果没有清理。
+
+这是一个重复 id 的问题，解决它首先需要定义一个映射，映射关系写在 *server.js* 中：
+
+```js
+const relations = {
+  'books': 'reviews'
+}
+```
+
+然后定义一个函数来生成嵌套路由，路由可以根据给定关系动态生成：
+
+```js
+const buildRewrite = (relations) => {
+  return _.reduce(relations, (sum, embed, resources) =>{
+    sum[`/${resources}/:id`] = `/${resources}/:id?_embed=${embed}`
+    return sum
+  }, {})
+}
+
+server.use(jsonServer.rewriter(buildRewrite(relations)))
+```
+
+现在我们可以通过额外加入 `DELETE` 请求的步骤清理嵌入资源。首先，检查嵌入式资源中是否包含需要删除的数据。如果包含，清理它们。
+
+```js
+server.use((req, res, next) => {
+  if (req.method === 'DELETE' && req.query['_cleanup']) {
+    const db = router.db
+    db.set(req.entity, []).write()
+    
+    if (relations[req.entity]) {
+      db.set(relations[req.entity], []).write()
+    }
+    res.sendStatus(204)
+  } else {
+    next()
+  }
+})
+```
+
+然后在测试中使用 `afterEach` 来清理：
+
+```js
+afterEach(() => {
+  return axios.delete('http://localhost:8080/books?_cleanup=true').catch(err => err)
+})
+```
+
+现在就不用担心某条测试导致其他测试失败的问题了。
 
 ### 重构
+
+我们已经完成了创建评价的实现和删除。测试覆盖率也保持住了。因为这些测试的存在，我们可以开始重构代码了。首先 `BookDetail` 组件中，表单组件可以放在属于它自己的文件中：
+
+```jsx
+const ReviewForm = ({id}) => {
+  const [name, setName] = useState('')
+  const [content, setContent] = useState('')
+  
+  const dispatch = useDispatch()
+
+  return (
+    <form noValidate autoComplete='off'>
+      <TextField
+        label='Name'
+        name='name'
+        margin='normal'
+        variant='outlined'
+        value={name}
+        onChange={e => setName(e.target.value)}
+      />
+      <TextField
+        label='Content'
+        name='content'
+        margin='normal'
+        variant='outlined'
+        multiline
+        rowsMax='4'
+        value={content}
+        onChange={e => setContent(e.target.value)}
+      />
+      <Button
+        variant='contained'
+        color='primary'
+        name='submit'
+        onClick={() => dispatch(actions.saveReview(id, {name, content}))}
+      >
+        Submit
+      </Button>
+    </form>
+  )
+}
+
+export default ReviewForm
+```
+
+提取组件后 `BookDetail` 就变得整洁多了：
+
+```jsx
+const BookDetail = ({book}) => {
+  return  (<div className='detail'>
+    <h2 className='book-title'>{book.name}</h2>
+    <p className='book-description'>{book.description}</p>
+
+    <ReviewForm id={book.id} />
+
+    {book.reviews && <ReviewList reviews={book.reviews}/>}
+  </div>)
+}
+```
+
+cypress 的验收测试中，也可以提取出来一些 helper 函数来简化测试用例：
+
+```js
+const composeReview = (name, content) => {
+  cy.get('input[name="name"]').type(name)
+  cy.get('textarea[name="content"]').type(content)
+  cy.get('button[name="submit"]').click()
+}
+
+const checkReview = () => {
+  cy.get('div[data-test="reviews-container"] .review').should('have.length', 1)
+}
+
+it('Write a review for a book', () => {
+  gotoNthBookInTheList(0)
+  checkBookDetail()
+  composeReview('Juntao Qiu', 'Excellent work!')
+  checkReview()
+})
+```
+
+现在书籍详情页差不多是下图的样子：
+
+![](images/chapter9/3.png)
 
 ## 增加字段
 

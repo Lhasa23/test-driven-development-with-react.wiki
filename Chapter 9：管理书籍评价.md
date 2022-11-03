@@ -481,12 +481,298 @@ it('Write a review for a book', () => {
 
 ![](images/chapter9/3.png)
 
-## 增加字段
+## 增加更多表单字段
+
+如果仔细查看评价，会发现缺少了一些关键信息：用户名，创建时间。需要完成这些字段：
+
+```js
+expect(reviews.length).toBe(2)
+expect(reviews[0].querySelector('.name').innerHTML).toEqual('Juntao')
+expect(reviews[0].querySelector('.date').innerHTML).toEqual('2018/06/21')
+expect(reviews[0].querySelector('.content').innerHTML).toEqual('Excellent work, really impressed by your efforts')
+```
+
+实现很简单：
+
+```jsx
+return (<div data-test='reviews-container'>
+  {
+    reviews.map((review, index) => (
+      <div key={index} className='review'>
+        <span className='name'>{review.name}</span>
+        <span className='date'>{review.date}</span>
+        <p className='content'>{review.content}</p>
+      </div>
+    ))
+  }
+  </div>)
+```
+
+不过评价的部分还可以单独提取出一个独立组件 *Review.jsx*：
+
+```jsx
+const Review = ({review}) => {
+  return (
+    <div key={index} className='review'>
+      <span className='name'>{review.name}</span>
+      <span className='date'>{review.date}</span>
+      <p className='content'>{review.content}</p>
+    </div> 
+  )
+}
+
+export default Review
+```
+
+使用的地方就可以简写成：
+
+```jsx
+return (<div data-test='reviews-container'>
+  {
+    reviews.map((review, index) => <Review review={review} />)
+  }
+  </div>)
+```
+
+渲染评价的全部逻辑都移动到它自己的组件内部，因此也可以拆分出来单独的组件测试了：
+
+```jsx
+import Review from './Review'
+
+describe('Review', () => {
+  it('renders', () => {
+    const props = {
+      review: {
+        name: 'Juntao',
+        date: '2018/06/21',
+        content: 'Excellent work, really impressed by your efforts'
+      }
+    }
+    const {container} = render(<Review {...props} />)
+    const review = container.querySelector('.review')
+
+    expect(review.querySelector('.name').innerHTML).toEqual('Juntao')
+    expect(review.querySelector('.date').innerHTML).toEqual('2018/06/21')
+    expect(review.querySelector('.content').innerHTML).toEqual('Excellent work, really impressed by your efforts')
+  })
+})
+```
+
+这样可以更简单的测试不同数据。假设明天产品负责人决定要展示相对时间（“发表于 5 分钟前”，“发表于昨天”），修改现有逻辑的时候修改范围就可以只限定在 `Review` 组件中。
+
+现在所有测试都通过了。代码简洁且内聚，责任明确。覆盖率很高的测试也意味着重构时不用担心破坏现有功能。
 
 ## 编辑评价
 
+`Review` 组件提供了基础的展示。不过在真实场景中，用户可能会修改一些错别字或者是完全重写评价。所以我们需要允许用户编辑已经发布的评价。
+
+我们需要加一个 Edit 按钮，用户点击按钮后文字内容会变成 Submit，提交后，重新变回 Edit。先写测试：
+
+```jsx
+it('editing', () => {
+  const props = {
+    review: {
+      name: 'Juntao',
+      date: '2018/06/21',
+      content: 'Excellent work, really impressed by your efforts'
+    }
+  }
+  const {getByText} = render(<Review {...props} />)
+  const button = getByText('Edit')
+  
+  expect(button.innerHTML).toEqual('Edit')
+  
+  userEvent.click(button)
+  
+  expect(button.innerHTML).toEqual('Submit')
+})
+```
+
+`userEvent.click` 可以模拟点击事件，这样就能验证按钮的文字变化了。我们通过引入一个组件状态来实现这个功能：
+
+```jsx
+const [editing, setEditing] = useState(false)
+```
+
+变化产生的时候只需要转换 `editing` 的布尔值即可。渲染方式上，可以使用三元表达式：
+
+```jsx
+<Button variant='contained' color='primary' name='submit' onClick={() => setEditing(!editing)}>
+  {!editing ? 'Edit' : 'Submit'}
+</Button>
+```
+
+用户点击 Edit 按钮后会出现一个 textarea，其内容是已经发布的评价信息：
+
+```jsx
+it('copy content to a textarea for editing', () => {
+  const props = {
+    review: {
+      name: 'Juntao',
+      date: '2018/06/21',
+      content: 'Excellent work, really impressed by your efforts'
+    } 
+  }
+  const {getByText, container} = render(<Review {...props} />)
+  const button = getByText('Edit')
+  const content = container.querySelector('p.content')
+  const editingContent = container.querySelector('textarea[name="content"]')
+
+  expect(content).toBeInTheDocument()
+  expect(container.querySelector('textarea[name="content"]')).not.toBeInTheDocument()
+  
+  userEvent.click(button)
+
+  expect(content).not.toBeInTheDocument()
+  expect(container.querySelector('textarea[name="content"]')).toBeInTheDocument()
+  expect(container.querySelector('textarea[name="content"]').innerHTML).toEqual('Excellent work, really impressed by your efforts')
+})
+```
+
+接下来实现同样引入一个新状态：
+
+```jsx
+const [content, setContent] = useState(review.content)
+
+//......
+
+{!editing 
+  ? <p className='content'>{review.content}</p> 
+  : (<TextField
+    name='content'
+    label='Content'
+    margin='normal'
+    variant='outlined'
+    multiline
+    rowsMax='4'
+    value={content}
+    onChange={e => setContent(e.target.value)}
+  />)
+}
+```
+
+现在 `Review` 组件有了两种不同的状态：查看和编辑。状态切换是在点击 Edit 按钮时实现的。具体的评价内容存储在后端，我们要定义一个 action 来获取。
+
 ### Action——保存评价
+
+与创建评价、保存评价一样，我们需要向后端发送请求。好消息是 json-server 已经提供了这个功能。向 `http://localhost:8080/reviews/{id}` 发送 `PUT` 请求就可以更新评价。当然，还是先写 action 的测试：
+
+```js
+it('Update a review for a book', () => {
+  const config = {
+    herders: { 'Content-Type': 'application/json' }
+  }
+  const review = {
+    name: 'Juntao Qiu',
+    content: 'Excellent work!'
+  }
+  
+  axios.put = jest.fn().mockImplementation(() => Promise.resolve({}))
+  const store = mockStore({list: {books: [], term:''}})
+  return store.dispatch(updateReview(1, review)).then(() => {
+    expect(axios.put).toHaveBeenCalledWith('http://localhost:8080/reviews/1', JSON.stringify(review), config)
+  })
+})
+```
+
+这里依然是 mock 了 `axios.put`。通常来说，如果需要修改某些已存在资源，就需要使用 `PUT` 请求。
+
+```js
+export const updateReview = (id, review) => {
+  const config = {
+    headers: {'Content-Type': 'application/json'}
+  }
+  
+  return (dispatch) => {
+    dispatch({type: types.SAVE_BOOK_REVIEW_PENDING})
+    return axios.put(`http://localhost:8080/reviews/${id}`, JSON.stringify(review), config).then((res) => {
+      dispatch({type: types.SAVE_BOOK_REVIEW_SUCCESS, payload: res.data})
+    }).catch((err) => {
+      dispatch({type: types.SAVE_BOOK_REVIEW_FAILED, err: err.message})
+    })
+  }
+}
+```
+
+这里复用了，`SAVE_BOOK_REVIEW` 类型。
 
 ### 集成测试
 
+现在所有准备工作都完成了，是时候组装到一起了。我们需要确保点击 Submit 时，会触发保存 action：
+
+```jsx
+// ......
+const props = {
+  bookId: 123,
+  review: {
+    name: 'Juntao',
+    date: '2018/06/21',
+    content: 'Excellent work, really impressed by your efforts'
+  }
+}
+const {getByText, container} = renderWithProvider(<Review {...props} />)
+userEvent.click(getByText('Edit'))
+
+const content = container.querySelector('textarea[name="content"]')
+userEvent.type(content, 'Fantastic work')
+
+userEvent.click(getByText('Submit'))
+// ......
+```
+
+现在唯一的问题就剩下：我们如何验证按钮点击后可以触发正确的 action。jest 提供了多种方式来设置 mock 和 stub。在这里，我们可以引入真实的 action 然后覆写它的行为，这样就不用发送真实的网络请求，然后我们就可以验证 `updateReview` 是否被调用了：
+
+```jsx
+import * as actions from '../redux/actions/actions'
+
+it('send requests', async () => {
+  const fakeUpdateReview = () => {
+    return () => {
+      return Promise.resolve({})
+    }
+  }
+  jest.spyOn(actions, 'updateReview').mockImplementation(() => fakeUpdateReview)
+  
+  // ......
+
+  const {getByText, container} = renderWithProvider(<Review {...props} />)
+  userEvent.click(getByText('Edit'))
+
+  const content = container.querySelector('textarea[name="content"]')
+  userEvent.type(content, 'Fantastic work')
+
+  userEvent.click(getByText('Submit')) 
+  
+  expect(actions.updateReview).toHaveBeenCalledWith(123, {content: 'Fantastic work'})
+})
+```
+
+`updateReview` action 本身的行为已经在单元测试中验证过了，我们可以对它的功能放一百个心。接着来实现这整个功能：
+
+```jsx
+import {useDispatch} from 'react-redux'
+import * as actions from '../redux/actions/actions'
+
+const Review = ({review}) => {
+  const [editing, setEditing] = useState(false)
+  const [content, setContent] = useState(review.content)
+
+  const dispatch = useDispatch()
+
+  const clickHandler = () => {
+    if(editing) {
+      dispatch(actions.updateReview(review.id, {content}))
+    }
+    setEditing(!editing)
+  }
+  return //......
+}
+```
+
+![](images/chapter9/4.png)
+
 ## 总结
+
+非常不错，我们已经完成了整个评价模块。这个模块包含很多组件：评价列表（每一条评价详情），添加评价的表单，修改已有评价。
+
+这一部分，我们尝试了一种 TDD 的新方式——先写脱离具体组件和具体 action 的单元测试，然后写集成测试来确保每一个分离的部分都正确的组合起来了。
